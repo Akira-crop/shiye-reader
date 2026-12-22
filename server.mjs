@@ -4,7 +4,7 @@ import { stat } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
 import { extname, resolve, sep } from 'node:path'
-import { ask } from './teacher.mjs'
+import { ask, codexModels } from './teacher.mjs'
 
 process.chdir(fileURLToPath(new URL('.', import.meta.url)))
 if (existsSync('.env')) process.loadEnvFile('.env')
@@ -46,6 +46,11 @@ const server = http.createServer(async (req, res) => {
     return res.writeHead(403).end()
   const path = req.url.split('?')[0]
   if (path === '/api/health') return res.end('shiye-reader')
+  if (path === '/api/models') {
+    if (req.method !== 'GET' || req.headers['x-reader'] !== 'models') return res.writeHead(403).end()
+    res.setHeader('Content-Type', 'application/json; charset=utf-8')
+    return res.end(JSON.stringify(await codexModels()))
+  }
   if (path === '/api/default.epub') {
     if (!book || extname(book).toLowerCase() !== '.epub') return res.writeHead(204).end()
     return sendFile(res, book)
@@ -56,7 +61,7 @@ const server = http.createServer(async (req, res) => {
     if (busy) return res.writeHead(429).end('上一个问题还在回答中，请稍后再试。')
     const stop = new AbortController()
     res.on('close', () => stop.abort())
-    const timer = setTimeout(() => stop.abort(), 180000)
+    const timer = setTimeout(() => stop.abort(), 600000)
     busy = true
     try {
       let body = ''

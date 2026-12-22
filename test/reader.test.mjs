@@ -1,8 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { excerpt } from '../src/context.ts'
-import { ask } from '../teacher.mjs'
+import { mkdtemp, writeFile, unlink, rmdir } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { excerpt, readingData } from '../src/context.ts'
+import { ask, codexModels, codexOptions } from '../teacher.mjs'
 
 const text = '开头' + '上'.repeat(18000) + '中间' + '下'.repeat(18000) + '结尾'
 test('short chapters are passed in full', () => {
@@ -24,6 +27,52 @@ test('current reading context is bounded even at the end', () => {
   const { context } = excerpt(text, '', '请解释', text.length, true, false)
   assert.equal(context.length, 4500)
   assert.ok(context.endsWith('结尾'))
+})
+test('only the selected passage is attached in selection-only mode', () => {
+  const book = { title: '标题', chapters: [{ title: '章节' }] }
+  const history = [{ ch: 0, question: '提问', answer: '回答', quote: '上一段' }]
+  assert.deepEqual(readingData(book, 0, '选文', '上下文', history, true), { quote: '选文' })
+  assert.equal(readingData(book, 0, '选文', '上下文', history, false).history[0].回答, '回答')
+})
+test('model picker only exposes visible models and checks efforts before launching Codex', async (t) => {
+  const previous = process.env.CODEX_HOME
+  const folder = await mkdtemp(join(tmpdir(), 'shiye-model-test-'))
+  const file = join(folder, 'models_cache.json')
+  t.after(async () => {
+    if (previous === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = previous
+    await unlink(file).catch(() => {})
+    await rmdir(folder)
+  })
+  process.env.CODEX_HOME = folder
+  assert.deepEqual(await codexModels(), [])
+  assert.deepEqual(await codexOptions(), [])
+  assert.deepEqual(await codexOptions('example'), ['--model', 'example'])
+  await assert.rejects(codexOptions('--help'))
+  const model = {
+    slug: 'example',
+    display_name: 'Example',
+    visibility: 'list',
+    default_reasoning_level: 'low',
+    supported_reasoning_levels: [{ effort: 'low' }, { effort: 'medium' }],
+    model_messages: 'not for the browser',
+  }
+  await writeFile(
+    file,
+    JSON.stringify({ identity: 'sample', models: [model, { ...model, slug: 'hidden', visibility: 'hide' }] }),
+  )
+  assert.deepEqual(await codexModels(), [
+    { id: 'example', name: 'Example', efforts: ['low', 'medium'], defaultEffort: 'low' },
+  ])
+  assert.deepEqual(await codexOptions('example', 'medium'), [
+    '--model',
+    'example',
+    '-c',
+    'model_reasoning_effort="medium"',
+  ])
+  await assert.rejects(codexOptions('hidden', 'low'))
+  await assert.rejects(codexOptions('example', 'ultra'))
+  await assert.rejects(codexOptions('example', 'invalid'))
 })
 test('custom service receives question, selection and history', async () => {
   let received

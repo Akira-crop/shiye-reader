@@ -19,8 +19,34 @@ export function excerpt(
     }).join('\n…\n')
     return { context, scope: '全章分段节选' }
   }
-  const index = quote ? text.indexOf(quote, Math.max(0, offset - 1000)) : -1
+  const index =
+    quote && !text.startsWith(quote, offset) ? text.indexOf(quote, Math.max(0, offset - 1000)) : -1
   const point = index < 0 ? offset : index
   const start = Math.max(0, Math.min(text.length - limit, point - Math.floor(limit * 0.35)))
   return { context: text.slice(start, start + limit), scope: quote ? '选文及附近段落' : '当前位置附近' }
+}
+
+// Construct an allowlist for each request. Never forward the full book or local UI settings.
+export function readingData(
+  book: { title: string; chapters: { title: string }[] },
+  ch: number,
+  quote: string,
+  context: string,
+  turns: { ch: number; question: string; answer: string; quote?: string }[],
+  isolated: boolean,
+) {
+  const selection = quote.slice(0, 4500)
+  if (isolated) return { quote: selection }
+  return {
+    title: book.title,
+    chapter: book.chapters[ch].title,
+    context,
+    quote: selection,
+    history: turns.slice(-6).map((t) => ({
+      章节: book.chapters[t.ch]?.title,
+      选文: t.quote?.slice(0, 500),
+      提问: t.question,
+      回答: t.answer.slice(0, 2000),
+    })),
+  }
 }

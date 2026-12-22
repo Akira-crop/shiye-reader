@@ -15,7 +15,15 @@ export type Chapter = {
 }
 export type Book = Entry & { chapters: Chapter[]; cover?: string; release: () => void }
 export type Mark = { ch: number; pos: number; quote?: string; note?: string; start?: number; end?: number }
-export type Turn = { ch: number; question: string; answer: string; quote?: string; scope?: string }
+export type Turn = {
+  ch: number
+  question: string
+  answer: string
+  quote?: string
+  scope?: string
+  offset?: number
+  settings?: string
+}
 
 const allowed = [
   'p',
@@ -343,6 +351,7 @@ export async function exportStudy(book: Book, marks: Mark[]) {
   lines.push('## 伴读对话')
   history.forEach((t, i) => {
     lines.push('### ' + (i + 1) + '. ' + book.chapters[t.ch].title)
+    if (t.settings) lines.push([t.settings, t.scope].filter(Boolean).join(' · '))
     if (t.quote) lines.push(quoted(t.quote))
     lines.push('**提问**', t.question, '**回答**', t.answer)
   })

@@ -307,7 +307,7 @@ function Reader({
   const [appearance, settings] = useState(false)
   const [query, search] = useState('')
   const [marks, mark] = useState<Mark[]>([])
-  const [quote, cite] = useState('')
+  const [citation, cite] = useState<SelectionInfo>()
   const [sel, select] = useState<SelectionInfo>()
   const [editing, edit] = useState<Mark>()
   const [img, zoom] = useState('')
@@ -366,7 +366,7 @@ function Reader({
     returnTo(undefined)
     if (index !== ch) {
       expand([index])
-      cite('')
+      cite(undefined)
     }
     if (small) nav(false)
     select(undefined)
@@ -435,7 +435,13 @@ function Reader({
     function keys(e: KeyboardEvent) {
       if (inactive) return
       if (e.key === 'Escape') return escape()
-      if (editing || img || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement)
+      if (
+        editing ||
+        img ||
+        document.querySelector('.model-menu') ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLInputElement
+      )
         return
       if (e.ctrlKey && e.key === 'f') {
         e.preventDefault()
@@ -866,8 +872,13 @@ function Reader({
         <Companion
           book={book}
           ch={ch}
-          quote={quote}
-          clear={() => cite('')}
+          quote={citation?.quote || ''}
+          selectionStart={citation?.start}
+          clear={() => cite((value) => (value === citation ? undefined : value))}
+          locate={(t) => {
+            go(t.ch, 0, undefined, t.offset, t.quote || undefined)
+            if (innerWidth < 820) showAI(false)
+          }}
           close={() => showAI(false)}
           near={visibleOffset}
         />
@@ -881,7 +892,7 @@ function Reader({
         >
           <button
             onClick={() => {
-              cite(sel.quote)
+              cite(sel)
               showAI(true)
               select(undefined)
             }}

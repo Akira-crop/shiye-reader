@@ -2,13 +2,11 @@ import { memo, useEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
   BookOpen,
-  ChevronDown,
   ChevronRight,
   CircleHelp,
   Copy,
   Lightbulb,
   ListTree,
-  MessagesSquare,
   Plus,
   Quote,
   RotateCcw,
@@ -20,13 +18,21 @@ import {
 import { get, set } from 'idb-keyval'
 import { markdown, type Turn, type Book } from './books'
 import { Cat } from './Art'
-import { excerpt } from './context'
+import { excerpt, readingData } from './context'
+import { initialChoice, modelLabel, ModelPicker } from './ModelPicker'
 
-const providers = { codex: 'Codex', ollama: 'Ollama', api: '自定义 API' }
+function Waiting() {
+  const [seconds, tick] = useState(0)
+  useEffect(() => {
+    const start = Date.now()
+    const timer = setInterval(() => tick(Math.floor((Date.now() - start) / 1000)), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  return <div className="thinking">正在阅读相关段落… {seconds} 秒</div>
+}
 const Answer = memo(({ text }: { text: string }) => (
   <div className="answer" dangerouslySetInnerHTML={{ __html: markdown(text) }} />
 ))
-type Provider = keyof typeof providers
 const actions = [
   [ListTree, '总结本章要点', '请梳理本章的核心观点、论证逻辑和最值得记住的例子，最后给我一句话总结。'],
   [Lightbulb, '解释关键概念', '找出当前章节的关键概念，用通俗的语言解释，每个概念举一个生活中的例子。'],
@@ -37,6 +43,8 @@ export function Companion({
   book,
   ch,
   quote,
+  selectionStart,
+  locate,
   clear,
   close,
   near,
@@ -44,15 +52,17 @@ export function Companion({
   book: Book
   ch: number
   quote: string
+  selectionStart?: number
+  locate: (turn: Turn) => void
   clear: () => void
   close: () => void
   near: () => number
 }) {
   const key = 'chat:' + book.id
-  const [provider, select] = useState<Provider>(() =>
-    localStorage.provider in providers ? localStorage.provider : 'codex',
-  )
-  const [menu, toggle] = useState(false)
+  const [choice, change] = useState(initialChoice)
+  const { provider, model, effort } = choice
+  const [limitQuote, limit] = useState(() => localStorage.selectionOnly === 'true')
+  const isolated = !!quote && limitQuote
   const [turns, update] = useState<Turn[]>([])
   const [ready, init] = useState(false)
   const [question, edit] = useState('')
@@ -62,6 +72,7 @@ export function Companion({
   const feed = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const controller = useRef<AbortController | null>(null)
+  const retry = useRef<{ ch: number; quote: string; label: string; prompt: string } | null>(null)
   const chapter = book.chapters[ch]
   useEffect(() => {
     get<Turn[]>(key).then((t) => {
@@ -86,12 +97,16 @@ export function Companion({
   }
   async function send(q = question, extra = '') {
     if (!ready || pending || !q.trim()) return
-    const { context, scope } = excerpt(chapter.text, quote, q, near(), provider === 'ollama', !!extra)
-    const item = { ch, question: q.trim(), quote, answer: '', scope }
+    const offset = selectionStart ?? near()
+    const { context, scope } = isolated
+      ? { context: '', scope: '仅选文' }
+      : excerpt(chapter.text, quote, q, offset, provider === 'ollama', !!extra)
+    const settings = [modelLabel(choice), effort].filter(Boolean).join(' · ')
+    const item = { ch, question: q.trim(), quote, answer: '', scope, offset, settings }
+    retry.current = { ch, quote, label: q.trim(), prompt: extra }
     wait(item)
     edit('')
     fail('')
-    toggle(false)
     const cancel = new AbortController()
     controller.current = cancel
     try {
@@ -101,17 +116,10 @@ export function Companion({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           provider,
-          title: book.title,
-          chapter: chapter.title,
-          context,
-          quote: quote.slice(0, 4500),
+          model,
+          effort,
+          ...readingData(book, ch, quote, context, turns, isolated),
           question: extra || q,
-          history: turns.slice(-6).map((t) => ({
-            章节: book.chapters[t.ch]?.title,
-            选文: t.quote?.slice(0, 500),
-            提问: t.question,
-            回答: t.answer.slice(0, 2000),
-          })),
         }),
       })
       const answer = await response.text()
@@ -169,11 +177,11 @@ export function Companion({
         )}
         {[...turns, ...(pending ? [pending] : [])].map((t, i) => (
           <div className="turn" key={i}>
-            <div className="chat-source">
+            <button className="chat-source" title="回到提问时的原文" onClick={() => locate(t)}>
               <BookOpen size={13} />
-              {book.chapters[t.ch]?.title}
+              <b>{book.chapters[t.ch]?.title}</b>
               {t.scope && <span>· {t.scope}</span>}
-            </div>
+            </button>
             <div className="user">
               {t.quote && <blockquote>{t.quote.slice(0, 180)}</blockquote>}
               {t.question}
@@ -181,6 +189,7 @@ export function Companion({
             <div className="by">
               <Sparkles size={16} />
               拾页
+              {t.settings && <small>{t.settings}</small>}
             </div>
             {t.answer ? (
               <>
@@ -198,14 +207,21 @@ export function Companion({
                 </button>
               </>
             ) : (
-              <div className="thinking">正在阅读相关段落…</div>
+              <Waiting />
             )}
           </div>
         ))}
         {error && (
           <div className="error">
             {error}
-            <button onClick={() => send()}>
+            <button
+              onClick={() => {
+                const last = retry.current
+                if (last && last.ch === ch && last.quote === quote && last.label === question.trim())
+                  send(question, last.prompt)
+                else send()
+              }}
+            >
               <RotateCcw size={14} />
               重试
             </button>
@@ -216,7 +232,19 @@ export function Companion({
         {quote ? (
           <div className="quote">
             <Quote size={14} />
-            <span>{quote}</span>
+            <span title={quote}>{quote}</span>
+            <button
+              className={'limit-quote ' + (isolated ? 'active' : '')}
+              aria-pressed={isolated}
+              title="只发问题和所选文字，不附带书名、章节、上下文和对话记录"
+              disabled={!!pending}
+              onClick={() => {
+                localStorage.selectionOnly = String(!limitQuote)
+                limit(!limitQuote)
+              }}
+            >
+              仅选文
+            </button>
             <button onClick={clear} title="取消引用">
               <X size={14} />
             </button>
@@ -244,11 +272,7 @@ export function Companion({
             placeholder={quote ? '想了解这段话的什么内容？' : '输入你的问题…'}
           />
           <div className="input-tools">
-            <button className="model" title="选择 AI 服务" disabled={!!pending} onClick={() => toggle(!menu)}>
-              <MessagesSquare size={15} />
-              {providers[provider]}
-              <ChevronDown size={13} />
-            </button>
+            <ModelPicker choice={choice} change={change} disabled={!!pending} />
             {pending ? (
               <button className="send" title="停止回答" onClick={() => controller.current?.abort()}>
                 <Square fill="currentColor" size={13} />
@@ -265,29 +289,13 @@ export function Companion({
             )}
           </div>
         </div>
-        {menu && (
-          <>
-            <button className="dismiss" aria-label="关闭菜单" onClick={() => toggle(false)} />
-            <div className="model-menu popup">
-              {(Object.keys(providers) as Provider[]).map((p) => (
-                <button
-                  key={p}
-                  onClick={() => {
-                    select(p)
-                    localStorage.provider = p
-                    toggle(false)
-                  }}
-                >
-                  {providers[p]}
-                  <small>{p === 'codex' ? '已登录的 CLI' : p === 'ollama' ? '本地模型' : '.env 配置'}</small>
-                  {provider === p && <Check size={15} />}
-                </button>
-              ))}
-            </div>
-          </>
-        )}
         <small className="privacy">
-          {provider === 'ollama' ? '提问将在本机处理' : '提问时会发送相关原文和近期对话'}
+          {isolated
+            ? '本次仅发送问题和选文'
+            : provider === 'ollama'
+              ? '提问将在本机处理'
+              : '提问时会发送相关原文和近期对话'}
+          {quote.length > 4500 && ' · 选文仅取前 4500 字'}
         </small>
       </div>
     </aside>
