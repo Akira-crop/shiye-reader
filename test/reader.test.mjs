@@ -46,8 +46,8 @@ test('model picker only exposes visible models and checks efforts before launchi
   })
   process.env.CODEX_HOME = folder
   assert.deepEqual(await codexModels(), [])
-  assert.deepEqual(await codexOptions(), [])
-  assert.deepEqual(await codexOptions('example'), ['--model', 'example'])
+  assert.deepEqual(await codexOptions(), {})
+  assert.deepEqual(await codexOptions('example'), { model: 'example' })
   await assert.rejects(codexOptions('--help'))
   const model = {
     slug: 'example',
@@ -64,12 +64,7 @@ test('model picker only exposes visible models and checks efforts before launchi
   assert.deepEqual(await codexModels(), [
     { id: 'example', name: 'Example', efforts: ['low', 'medium'], defaultEffort: 'low' },
   ])
-  assert.deepEqual(await codexOptions('example', 'medium'), [
-    '--model',
-    'example',
-    '-c',
-    'model_reasoning_effort="medium"',
-  ])
+  assert.deepEqual(await codexOptions('example', 'medium'), { model: 'example', effort: 'medium' })
   await assert.rejects(codexOptions('hidden', 'low'))
   await assert.rejects(codexOptions('example', 'ultra'))
   await assert.rejects(codexOptions('example', 'invalid'))
@@ -92,11 +87,28 @@ test('custom service receives question, selection and history', async () => {
       new AbortController().signal,
     )
     assert.equal(reply, '模拟回答')
+    assert.equal(received.body.stream, true)
     assert.equal(received.url, '/v1/chat/completions')
     const data = JSON.parse(received.body.messages[1].content)
     assert.equal(data.选中内容, '选文')
     assert.deepEqual(data.对话记录, ['历史'])
     assert.equal(data.读者问题, '问题')
+    await ask(
+      {
+        task: 'card',
+        provider: 'api',
+        question: '问题',
+        answer: '回答',
+        title: '书名',
+        chapter: '第一章',
+        quote: '选文',
+        context: '额外内容',
+        history: ['历史'],
+      },
+      new AbortController().signal,
+    )
+    assert.deepEqual(JSON.parse(received.body.messages[1].content), { 提问: '问题', 回答: '回答' })
+    assert.match(received.body.messages[0].content, /front 和 back/)
   } finally {
     server.close()
   }

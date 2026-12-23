@@ -15,6 +15,7 @@ output/
 *.azw*
 *.txt
 *-学习笔记.md
+*-知识卡片.md
 *.local
 *.db
 *.sqlite*

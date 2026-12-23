@@ -2,6 +2,8 @@ import { unzipSync, strFromU8 } from 'fflate'
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 import { get, set, del, keys } from 'idb-keyval'
+import { conversations, titleOf } from './history'
+import { cardMarkdown, type Card, type SourceRef } from './study'
 
 export type Source = { id: string; name: string; bytes: ArrayBuffer }
 export type Entry = { id: string; name: string; title: string; author: string }
@@ -16,6 +18,12 @@ export type Chapter = {
 export type Book = Entry & { chapters: Chapter[]; cover?: string; release: () => void }
 export type Mark = { ch: number; pos: number; quote?: string; note?: string; start?: number; end?: number }
 export type Turn = {
+  chatTitle?: string
+  pinned?: boolean
+  sources?: SourceRef[]
+  thread?: string
+  at?: number
+  interrupted?: boolean
   ch: number
   question: string
   answer: string
@@ -113,13 +121,6 @@ function clean(source: string) {
       RETURN_DOM_FRAGMENT: true,
     }) ?? document.createDocumentFragment()
   )
-}
-export function markdown(source: string) {
-  const dom = clean(marked.parse(source, { async: false }) as string)
-  dom.querySelectorAll('img,a').forEach((el) => el.replaceWith(el.textContent || ''))
-  const div = document.createElement('div')
-  div.append(dom)
-  return div.innerHTML
 }
 function xml(source: string) {
   return new DOMParser().parseFromString(source, 'application/xml')
@@ -333,8 +334,9 @@ export async function loadBook(id: string) {
   return openSource(source)
 }
 export async function removeBook(id: string) {
-  await Promise.all(['file:', 'meta:', 'chat:', 'marks:'].map((k) => del(k + id)))
+  await Promise.all(['file:', 'meta:', 'chat:', 'marks:', 'cards:'].map((k) => del(k + id)))
   localStorage.removeItem('pos:' + id)
+  localStorage.removeItem('activeChat:' + id)
 }
 
 export async function exportStudy(book: Book, marks: Mark[]) {
@@ -349,15 +351,24 @@ export async function exportStudy(book: Book, marks: Mark[]) {
     lines.push('### ' + book.chapters[item.ch].title, quoted(item.quote!), item.note || '')
   }
   lines.push('## 伴读对话')
-  history.forEach((t, i) => {
-    lines.push('### ' + (i + 1) + '. ' + book.chapters[t.ch].title)
-    if (t.settings) lines.push([t.settings, t.scope].filter(Boolean).join(' · '))
-    if (t.quote) lines.push(quoted(t.quote))
-    lines.push('**提问**', t.question, '**回答**', t.answer)
+  conversations(history).forEach(({ turns }, n) => {
+    lines.push('### 对话 ' + (n + 1) + ' · ' + titleOf(turns).replace(/\s+/g, ' ').slice(0, 60))
+    turns.forEach((t, i) => {
+      lines.push('#### ' + (i + 1) + '. ' + (book.chapters[t.ch]?.title || ''))
+      if (t.settings) lines.push([t.settings, t.scope].filter(Boolean).join(' · '))
+      if (t.quote) lines.push(quoted(t.quote))
+      lines.push('**提问**', t.question, t.interrupted ? '**回答（未完成）**' : '**回答**', t.answer)
+      t.sources?.forEach((source, i) => lines.push(quoted('原文 ' + (i + 1) + ' · ' + source.quote)))
+    })
   })
+  const cards = await get<Card[]>('cards:' + book.id)
+  if (cards?.length) lines.push('## 知识卡片', cardMarkdown(cards, book.chapters))
+  downloadMarkdown(book, '学习笔记', lines.join('\n\n'))
+}
+export function downloadMarkdown(book: Book, suffix: string, text: string) {
   const a = document.createElement('a')
-  a.download = book.title.replace(/[\\/:*?"<>|]/g, '-') + '-学习笔记.md'
-  a.href = URL.createObjectURL(new Blob([lines.join('\n\n')], { type: 'text/markdown;charset=utf-8' }))
+  a.download = book.title.replace(/[\\/:*?"<>|]/g, '-') + '-' + suffix + '.md'
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }))
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 1500)
 }

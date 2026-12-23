@@ -182,7 +182,7 @@ function App() {
     })
   }, [])
   async function remove(item: Entry) {
-    if (!confirm('从本机书架删除《' + item.title + '》及其笔记与对话？原文件会保留。')) return
+    if (!confirm('从本机书架删除《' + item.title + '》及其笔记、对话和知识卡片？原文件会保留。')) return
     await removeBook(item.id)
     localStorage.skipDefault = '1'
     list(await library())
@@ -318,7 +318,19 @@ function Reader({
   const body = useRef<HTMLDivElement>(null)
   const scroll = useRef(pos)
   const restore = useRef(false)
-  const [small, resize] = useState(innerWidth < 1050)
+  const [viewport, resize] = useState({ width: innerWidth, height: innerHeight })
+  const small = viewport.width < 1050
+  const [chatWidth, setChatWidth] = useState(() => Number(localStorage.chatWidth) || 0)
+  const [wide, expandChat] = useState(false)
+  const w = viewport.width
+  const navSize = left && !small ? (w <= 1250 ? 230 : Math.min(310, Math.max(246, w * 0.197))) : 0
+  const maxWidth = Math.floor(Math.min(920, w - navSize - 390))
+  const defaultWidth = w <= 1250 ? 290 : Math.min(390, Math.max(312, Math.round(w * 0.24)))
+  const width =
+    w < 820 ? undefined : wide ? maxWidth : Math.min(maxWidth, Math.max(290, chatWidth || defaultWidth))
+  useEffect(() => {
+    localStorage.chatWidth = String(chatWidth)
+  }, [chatWidth])
   const chapterHTML = useMemo(() => ({ __html: chapter.html }), [chapter])
   const results = useMemo(() => {
     const s = query.toLowerCase().trim()
@@ -423,10 +435,12 @@ function Reader({
   }
   useEffect(() => {
     get<Mark[]>('marks:' + book.id).then((r) => mark(r || []))
+    let previous = innerWidth
     function refresh() {
-      resize(innerWidth < 1050)
-      if (innerWidth < 1050) nav(false)
-      if (innerWidth < 820) ai(false)
+      resize({ width: innerWidth, height: innerHeight })
+      if (previous >= 1050 && innerWidth < 1050) nav(false)
+      if (previous >= 820 && innerWidth < 820) ai(false)
+      previous = innerWidth
     }
     window.addEventListener('resize', refresh)
     return () => window.removeEventListener('resize', refresh)
@@ -439,6 +453,7 @@ function Reader({
         editing ||
         img ||
         document.querySelector('.model-menu') ||
+        (e.target instanceof Element && e.target.closest('.right')) ||
         e.target instanceof HTMLTextAreaElement ||
         e.target instanceof HTMLInputElement
       )
@@ -530,7 +545,7 @@ function Reader({
   }, [target])
   useLayoutEffect(() => {
     if (!restore.current) seek(scroll.current)
-  }, [prefs, left, right, focus])
+  }, [prefs, left, right, focus, width, viewport])
   useEffect(() => {
     if (tab === 0) document.querySelector('.toc .current')?.scrollIntoView({ block: 'nearest' })
   }, [ch, tab, left])
@@ -870,6 +885,17 @@ function Reader({
           </footer>
         </main>
         <Companion
+          panel={{
+            width,
+            maxWidth,
+            height: viewport.height,
+            wide,
+            resize: (size) => {
+              expandChat(false)
+              setChatWidth(size)
+            },
+            toggle: () => expandChat(!wide),
+          }}
           book={book}
           ch={ch}
           quote={citation?.quote || ''}

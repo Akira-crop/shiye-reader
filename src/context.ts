@@ -32,7 +32,7 @@ export function readingData(
   ch: number,
   quote: string,
   context: string,
-  turns: { ch: number; question: string; answer: string; quote?: string }[],
+  turns: { ch: number; question: string; answer: string; quote?: string; interrupted?: boolean }[],
   isolated: boolean,
 ) {
   const selection = quote.slice(0, 4500)
@@ -42,11 +42,14 @@ export function readingData(
     chapter: book.chapters[ch].title,
     context,
     quote: selection,
-    history: turns.slice(-6).map((t) => ({
-      章节: book.chapters[t.ch]?.title,
-      选文: t.quote?.slice(0, 500),
-      提问: t.question,
-      回答: t.answer.slice(0, 2000),
-    })),
+    history: turns
+      .filter((t) => !t.interrupted)
+      .slice(-6)
+      .map((t) => ({
+        章节: book.chapters[t.ch]?.title,
+        选文: t.quote?.slice(0, 500),
+        提问: t.question,
+        回答: t.answer.slice(0, 2000),
+      })),
   }
 }

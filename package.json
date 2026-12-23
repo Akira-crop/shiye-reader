@@ -2,7 +2,9 @@
   "dependencies": {
     "dompurify": "^3.5.2",
     "fflate": "^0.8.4",
+    "highlight.js": "^11.13.0",
     "idb-keyval": "^6.3.0",
+    "katex": "^0.19.1",
     "lucide-react": "^1.95.0",
     "marked": "^18.4.4",
     "react": "^19.3.1",
@@ -15,7 +17,7 @@
     "dev": "node server.mjs --dev",
     "build": "tsc --noEmit && vite build",
     "start": "node server.mjs",
-    "test": "node --test"
+    "test": "node --test \"test/*.test.mjs\""
   },
   "private": true,
   "devDependencies": {

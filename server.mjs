@@ -62,6 +62,11 @@ const server = http.createServer(async (req, res) => {
     const stop = new AbortController()
     res.on('close', () => stop.abort())
     const timer = setTimeout(() => stop.abort(), 600000)
+    const streaming = req.headers.accept === 'application/x-ndjson'
+    let sent = ''
+    function emit(event) {
+      if (!res.destroyed) res.write(JSON.stringify(event) + '\n')
+    }
     busy = true
     try {
       let body = ''
@@ -70,10 +75,30 @@ const server = http.createServer(async (req, res) => {
         body += chunk
         if (body.length > 100000) throw Error('内容太长，请缩短问题。')
       }
-      const answer = await ask(JSON.parse(body), stop.signal)
-      res.end(answer)
+      const data = JSON.parse(body)
+      if (streaming) {
+        res.writeHead(200, {
+          'Content-Type': 'application/x-ndjson; charset=utf-8',
+          'X-Accel-Buffering': 'no',
+        })
+        res.flushHeaders()
+      }
+      const answer = await ask(data, stop.signal, (text) => {
+        if (!streaming || text === sent) return
+        emit(text.startsWith(sent) ? { delta: text.slice(sent.length) } : { replace: text })
+        sent = text
+      })
+      if (streaming) {
+        if (sent !== answer) emit({ replace: answer })
+        emit({ done: true })
+        res.end()
+      } else res.end(answer)
     } catch (error) {
-      res.writeHead(502).end(stop.signal.aborted ? '等待超时，请检查服务后重试。' : error.message)
+      const message = stop.signal.aborted ? '等待超时，请检查服务后重试。' : error.message
+      if (res.headersSent) {
+        emit({ error: message })
+        res.end()
+      } else if (!res.destroyed) res.writeHead(502).end(message)
     } finally {
       clearTimeout(timer)
       busy = false
